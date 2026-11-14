@@ -4,6 +4,7 @@ Eine einfache Vorlese-App im Browser: Text einfügen, Stimme wählen, zuhören. 
 
 ## Funktionen
 
+- **Dokumente öffnen** – PDF, Word (.docx), TXT, Markdown und HTML per Knopf „Datei öffnen“ oder einfach ins Fenster ziehen
 - **Vorlesen** mit den Knöpfen Vorlesen, Pause, Fortsetzen und Stopp
 - **Lesemodus** – der aktuelle Satz wird hervorgehoben und automatisch ins Bild gescrollt
 - **Ab einem bestimmten Satz starten** – einfach im Lesemodus auf den Satz tippen
@@ -20,6 +21,7 @@ Eine einfache Vorlese-App im Browser: Text einfügen, Stimme wählen, zuhören. 
 - Sprachausgabe über die **Web Speech API** (`speechSynthesis`), die in modernen Browsern eingebaut ist
 - **Läuft komplett im Browser.** Es werden **keine Daten gesendet** – kein Server, kein Konto, keine Analyse, kein API-Schlüssel
 - Text und Einstellungen liegen nur im Speicher deines Browsers (localStorage) auf deinem Gerät
+- **Dokumente werden nur auf deinem Gerät gelesen** und nirgendwohin hochgeladen. Für PDF ([pdf.js](https://mozilla.github.io/pdf.js/)) und Word ([mammoth.js](https://github.com/mwilliamson/mammoth.js)) lädt die App beim ersten Öffnen eine Lesehilfe von cdnjs – dafür braucht es einmal Internet
 
 ## Benutzung
 
@@ -27,6 +29,8 @@ Eine einfache Vorlese-App im Browser: Text einfügen, Stimme wählen, zuhören. 
 2. Text in das Feld einfügen
 3. Unten eine Stimme, das Tempo und die Tonhöhe wählen
 4. **▶ Vorlesen** antippen
+
+Statt Text einzufügen, kannst du auch ein Dokument öffnen. Eingescannte PDFs (nur Bilder, kein echter Text) und alte Word-Dateien (.doc) gehen nicht.
 
 ## Hinweis zu den Stimmen
 

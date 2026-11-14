@@ -114,7 +114,14 @@
   input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 32px; }
   .footer-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
   #msg { margin: 12px 0 0; min-height: 1.5em; color: var(--danger); font-size: .9rem; }
+  #msg.ok { color: var(--muted); }
   #msg:empty { display: none; }
+
+  /* Datei öffnen */
+  .tabs { align-items: center; flex-wrap: wrap; }
+  .tabs .spacer { flex: 1; }
+  .upload { min-height: 38px; padding: 0 12px; font-size: .9rem; }
+  .card.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 
   @media (max-width: 560px) {
     .settings { grid-template-columns: 1fr; }
@@ -146,8 +153,12 @@
     <div class="tabs" role="tablist" aria-label="Ansicht">
       <button class="tab" id="tabEdit" role="tab" type="button" aria-selected="true" aria-controls="text">Text bearbeiten</button>
       <button class="tab" id="tabRead" role="tab" type="button" aria-selected="false" aria-controls="readPanel">Lesemodus</button>
+      <span class="spacer"></span>
+      <button class="upload" id="btnUpload" type="button" title="PDF, Word (.docx), TXT, Markdown oder HTML">📄 Datei öffnen</button>
+      <input type="file" id="file" hidden
+        accept=".pdf,.docx,.txt,.md,.markdown,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/html">
     </div>
-    <textarea id="text" placeholder="Füge hier deinen Text ein …" aria-label="Text zum Vorlesen" spellcheck="false"></textarea>
+    <textarea id="text" placeholder="Füge hier deinen Text ein … oder öffne oben ein Dokument (PDF, Word, TXT). Du kannst eine Datei auch einfach hierher ziehen." aria-label="Text zum Vorlesen" spellcheck="false"></textarea>
     <div id="readPanel" hidden>
       <div id="reader"></div>
       <p class="hint">Tipp: Klicke auf einen Satz, um ab dort vorzulesen.</p>
@@ -185,6 +196,7 @@
     play: $('btnPlay'), pause: $('btnPause'), resume: $('btnResume'), stop: $('btnStop'), clear: $('btnClear'),
     voice: $('voice'), rate: $('rate'), pitch: $('pitch'), rateOut: $('rateOut'), pitchOut: $('pitchOut'),
     progressFill: $('progressFill'), progressText: $('progressText'), msg: $('msg'), charCount: $('charCount'),
+    upload: $('btnUpload'), file: $('file'), card: document.querySelector('.card'),
   };
 
   const supported = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
@@ -202,7 +214,14 @@
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { /* z. B. privater Modus */ }
+      try {
+        localStorage.setItem(KEY, JSON.stringify(settings));
+      } catch (e) {
+        // z. B. privater Modus oder Text zu groß für den Speicher
+        if (e && e.name === 'QuotaExceededError') {
+          showMsg('Der Text ist zu groß, um ihn dauerhaft zu speichern. Vorlesen klappt trotzdem.', 'ok');
+        }
+      }
     }, 300);
   }
 
@@ -499,7 +518,10 @@
   }
 
   /* ---------- Oberfläche ---------- */
-  function showMsg(t) { el.msg.textContent = t; }
+  function showMsg(t, kind) {
+    el.msg.textContent = t;
+    el.msg.classList.toggle('ok', kind === 'ok');
+  }
 
   function updateUI(finished) {
     const n = (renderedText === el.text.value) ? sentences.length : segment(el.text.value).length;
@@ -577,6 +599,244 @@
   }
 
   window.addEventListener('pagehide', () => { if (supported) synth.cancel(); });
+
+  /* ---------- Dokumente öffnen ----------
+     Die Datei wird nur hier im Browser gelesen und nirgendwohin geschickt.
+     Für PDF und Word wird beim ersten Mal eine Lesehilfe (Bibliothek) geladen. */
+  const LIBS = {
+    pdf: {
+      src: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+      sri: 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e',
+    },
+    pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+    mammoth: {
+      src: 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js',
+      sri: 'sha384-nFoSjZIoH3CCp8W639jJyQkuPHinJ2NHe7on1xvlUA7SuGfJAfvMldrsoAVm6ECz',
+    },
+  };
+
+  class UserError extends Error {}
+
+  const scriptCache = {};
+  function loadScript(lib) {
+    if (!scriptCache[lib.src]) {
+      scriptCache[lib.src] = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = lib.src;
+        s.integrity = lib.sri;
+        s.crossOrigin = 'anonymous';
+        s.onload = resolve;
+        s.onerror = () => {
+          delete scriptCache[lib.src];
+          s.remove();
+          reject(new UserError('Die Lesehilfe für dieses Dateiformat konnte nicht geladen werden. Bist du mit dem Internet verbunden?'));
+        };
+        document.head.append(s);
+      });
+    }
+    return scriptCache[lib.src];
+  }
+
+  async function decodeText(file) {
+    const buf = await file.arrayBuffer();
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch (e) {
+      return new TextDecoder('windows-1252').decode(buf); // ältere Windows-Textdateien
+    }
+  }
+
+  function markdownToText(md) {
+    return md
+      .replace(/```[\s\S]*?```/g, '')                 // Code-Blöcke
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')           // Bilder
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')        // Links → nur Linktext
+      .replace(/^\s{0,3}#{1,6}\s+/gm, '')             // Überschriften-Rauten
+      .replace(/^\s{0,3}>\s?/gm, '')                  // Zitate
+      .replace(/^\s*[-*+]\s+/gm, '')                  // Aufzählungszeichen
+      .replace(/^\s*([-*_]\s*){3,}$/gm, '')           // Trennlinien
+      .replace(/(\*\*|__|\*|_|`)(\S(?:.*?\S)?)\1/g, '$2'); // fett, kursiv, Code
+  }
+
+  function htmlToText(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('script, style, noscript, template, svg').forEach((n) => n.remove());
+    doc.querySelectorAll('br').forEach((n) => n.replaceWith('\n'));
+    doc.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6, tr, blockquote, pre, section, article, dt, dd')
+      .forEach((n) => n.append('\n'));
+    return (doc.body ? doc.body.textContent : '') || '';
+  }
+
+  async function docxToText(file) {
+    await loadScript(LIBS.mammoth);
+    const result = await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+    return { text: result.value };
+  }
+
+  // Baut aus den Textstücken einer PDF-Seite wieder Absätze:
+  // Zeilenumbrüche mitten im Satz werden entfernt, Silbentrennung wird rückgängig gemacht.
+  function pdfPageToText(items) {
+    const lines = [];
+    let cur = null;
+    for (const it of items) {
+      if (typeof it.str !== 'string') continue;
+      const y = it.transform ? it.transform[5] : 0;
+      const h = Math.abs(it.height || (it.transform ? it.transform[3] : 0)) || 10;
+      if (!cur || Math.abs(y - cur.y) > h * 0.5) {
+        if (cur) lines.push(cur);
+        cur = { text: '', y };
+      }
+      cur.text += it.str;
+      if (it.hasEOL) { lines.push(cur); cur = null; }
+    }
+    if (cur) lines.push(cur);
+
+    const clean = lines
+      .map((l) => ({ t: l.text.replace(/\s+/g, ' ').trim(), y: l.y }))
+      .filter((l) => l.t && !/^(seite\s*)?\d{1,4}(\s*(von|\/)\s*\d{1,4})?$/i.test(l.t)); // Seitenzahlen weg
+    if (!clean.length) return '';
+
+    const gaps = [];
+    for (let i = 1; i < clean.length; i++) {
+      const d = clean[i - 1].y - clean[i].y;
+      if (d > 0) gaps.push(d);
+    }
+    gaps.sort((a, b) => a - b);
+    const lineGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
+    const maxLen = Math.max(...clean.map((l) => l.t.length));
+
+    let out = clean[0].t;
+    for (let i = 1; i < clean.length; i++) {
+      const prev = clean[i - 1];
+      const line = clean[i];
+      const d = prev.y - line.y;
+      const newPara =
+        (lineGap > 0 && (d > lineGap * 1.4 || d < 0)) ||                      // großer Abstand / neue Spalte
+        (/[.!?:…"“”»)]$/.test(prev.t) && prev.t.length < maxLen * 0.85) ||   // kurze Zeile mit Satzende = Absatzende
+        prev.t.length < maxLen * 0.5 ||                                       // sehr kurze Zeile = Überschrift oder Listenpunkt
+        /^([•▪◦●■–-]|\d{1,2}[.)])\s/.test(line.t);                            // Aufzählung
+      if (newPara) {
+        out += '\n' + line.t;
+      } else if (/\p{L}-$/u.test(prev.t) && /^\p{Ll}/u.test(line.t)) {
+        out = out.slice(0, -1) + line.t;                                      // „Lern-“ + „stoff“
+      } else {
+        out += ' ' + line.t;
+      }
+    }
+    return out;
+  }
+
+  async function pdfToText(file, onProgress) {
+    await loadScript(LIBS.pdf);
+    const lib = window.pdfjsLib;
+    lib.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
+    const pdf = await lib.getDocument({
+      data: new Uint8Array(await file.arrayBuffer()),
+      isEvalSupported: false, // Sicherheit: keinen Code aus dem PDF ausführen
+    }).promise;
+    const pages = [];
+    try {
+      for (let p = 1; p <= pdf.numPages; p++) {
+        onProgress(`Lese Seite ${p} von ${pdf.numPages} …`);
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        pages.push(pdfPageToText(content.items));
+        page.cleanup();
+      }
+    } finally {
+      pdf.destroy();
+    }
+    const text = pages.filter((t) => t.trim()).join('\n\n');
+    if (!text.trim()) {
+      throw new UserError('In diesem PDF wurde kein Text gefunden. Vermutlich ist es eingescannt (nur Bilder) – solche PDFs können leider nicht vorgelesen werden.');
+    }
+    return { text, info: pdf.numPages === 1 ? '1 Seite' : `${pdf.numPages} Seiten` };
+  }
+
+  async function fileToText(file, onProgress) {
+    const name = file.name || '';
+    const ext = ((name.match(/\.([^.]+)$/) || [])[1] || '').toLowerCase();
+    const type = file.type || '';
+
+    if (ext === 'pdf' || type === 'application/pdf') return pdfToText(file, onProgress);
+    if (ext === 'docx' || type.includes('wordprocessingml')) return docxToText(file);
+    if (ext === 'doc') throw new UserError('Alte Word-Dateien (.doc) gehen leider nicht. Speichere die Datei in Word als .docx oder PDF.');
+    if (ext === 'html' || ext === 'htm' || type === 'text/html') return { text: htmlToText(await decodeText(file)) };
+    if (ext === 'md' || ext === 'markdown' || type === 'text/markdown') return { text: markdownToText(await decodeText(file)) };
+    if (ext === 'txt' || ext === 'text' || type.startsWith('text/')) return { text: await decodeText(file) };
+    throw new UserError(`Dieses Dateiformat${ext ? ` (.${ext})` : ''} wird nicht unterstützt. Möglich sind PDF, Word (.docx), TXT, Markdown und HTML.`);
+  }
+
+  function normalizeText(t) {
+    return t
+      .replace(/\r\n?/g, '\n')
+      .replace(/­/g, '')          // weiche Trennstriche
+      .replace(/[\t ]+/g, ' ')
+      .replace(/[ ]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  let loadingFile = false;
+  async function openFile(file) {
+    if (!file || loadingFile) return;
+    if (el.text.value.trim() && !confirm(`Den aktuellen Text durch „${file.name}“ ersetzen?`)) return;
+    loadingFile = true;
+    el.upload.disabled = true;
+    stop();
+    showMsg(`Öffne „${file.name}“ …`, 'ok');
+    try {
+      const result = await fileToText(file, (t) => showMsg(t, 'ok'));
+      const text = normalizeText(result.text || '');
+      if (!text) throw new UserError('In dieser Datei wurde kein Text gefunden.');
+      el.text.value = text;
+      settings.text = text;
+      save();
+      updateCharCount();
+      setMode('read');
+      window.scrollTo({ top: 0 });
+      const n = sentences.length;
+      showMsg(`„${file.name}“ geladen${result.info ? ' – ' + result.info : ''}, ${n} ${n === 1 ? 'Satz' : 'Sätze'}.`, 'ok');
+    } catch (err) {
+      console.warn('Datei konnte nicht gelesen werden:', err);
+      let text = 'Die Datei konnte nicht gelesen werden. Ist sie vielleicht beschädigt?';
+      if (err instanceof UserError) text = err.message;
+      else if (err && err.name === 'PasswordException') text = 'Dieses PDF ist mit einem Passwort geschützt und kann nicht geöffnet werden.';
+      else if (err && err.name === 'InvalidPDFException') text = 'Diese PDF-Datei ist beschädigt oder ungültig.';
+      showMsg(text);
+    } finally {
+      loadingFile = false;
+      el.upload.disabled = false;
+      el.file.value = '';
+    }
+  }
+
+  el.upload.addEventListener('click', () => el.file.click());
+  el.file.addEventListener('change', () => openFile(el.file.files[0]));
+
+  // Datei per Ziehen und Ablegen öffnen (irgendwo auf der Seite)
+  const hasFiles = (ev) => ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files');
+  let dragDepth = 0;
+  document.addEventListener('dragenter', (ev) => {
+    if (!hasFiles(ev)) return;
+    dragDepth++;
+    el.card.classList.add('drop');
+  });
+  document.addEventListener('dragleave', (ev) => {
+    if (!hasFiles(ev)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) el.card.classList.remove('drop');
+  });
+  document.addEventListener('dragover', (ev) => {
+    if (hasFiles(ev)) ev.preventDefault();
+  });
+  document.addEventListener('drop', (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth = 0;
+    el.card.classList.remove('drop');
+    openFile(ev.dataTransfer.files[0]);
+  });
 
   /* ---------- Start ---------- */
   el.text.value = typeof settings.text === 'string' ? settings.text : '';
