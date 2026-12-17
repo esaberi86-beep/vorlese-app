@@ -175,7 +175,7 @@
     <textarea id="text" placeholder="Füge hier deinen Text ein … oder öffne oben ein Dokument (PDF, Word, TXT). Du kannst eine Datei auch einfach hierher ziehen." aria-label="Text zum Vorlesen" spellcheck="false"></textarea>
     <div id="readPanel" hidden>
       <div id="reader"></div>
-      <p class="hint">Tipp: Klicke auf einen Satz, um ab dort vorzulesen.</p>
+      <p class="hint">Tipp: Klicke auf einen Satz, um ab dort vorzulesen. Oder scrolle zu einer Stelle und tippe auf „Vorlesen“ – es geht dann ab dem obersten sichtbaren Satz los.</p>
     </div>
   </div>
 
@@ -813,7 +813,41 @@
   }
 
   /* ---------- Ereignisse ---------- */
-  el.play.addEventListener('click', () => play(0));
+  // Wo soll „Vorlesen“ anfangen?
+  // 1. Im Bearbeiten-Modus: an der Stelle, an die du den Cursor gesetzt oder die du markiert hast
+  // 2. Im Lesemodus: am markierten Satz, sonst am ersten Satz, den du gerade auf dem Bildschirm siehst
+  // 3. Sonst ganz am Anfang
+  let cursorPlaced = false; // nur wenn der Cursor bewusst gesetzt wurde (nicht nach dem Einfügen)
+  el.text.addEventListener('pointerup', () => { cursorPlaced = true; });
+  el.text.addEventListener('keyup', (ev) => {
+    if (/^(Arrow|Page|Home|End)/.test(ev.key)) cursorPlaced = true;
+  });
+
+  function startIndex() {
+    if (state === 'paused' && renderedText === el.text.value) return idx;
+    if (mode === 'edit') {
+      const pos = el.text.selectionStart;
+      if (!cursorPlaced || !pos || pos >= el.text.value.trimEnd().length) return 0;
+      ensureRendered();
+      const i = sentences.findIndex(([, e]) => e > pos);
+      return i < 0 ? 0 : i;
+    }
+
+    ensureRendered();
+    const sel = window.getSelection && window.getSelection();
+    if (sel && !sel.isCollapsed && sel.anchorNode && el.reader.contains(sel.anchorNode)) {
+      const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+      const span = node && node.closest('.s');
+      if (span) return Number(span.dataset.i);
+    }
+
+    const barBottom = document.querySelector('.bar').getBoundingClientRect().bottom;
+    const first = spans.findIndex((s) => s.getBoundingClientRect().bottom > barBottom + 4);
+    if (first > 0 && spans[first].getBoundingClientRect().top < window.innerHeight) return first;
+    return 0;
+  }
+
+  el.play.addEventListener('click', () => play(startIndex()));
   el.pause.addEventListener('click', pause);
   el.resume.addEventListener('click', resume);
   el.stop.addEventListener('click', stop);
