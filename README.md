@@ -9,6 +9,7 @@ Eine einfache Vorlese-App im Browser: Text einfügen, Stimme wählen, zuhören. 
 - **Lesemodus** – der aktuelle Satz wird hervorgehoben und automatisch ins Bild gescrollt
 - **Ab einem bestimmten Satz starten** – einfach im Lesemodus auf den Satz tippen
 - **Stimme wählen** – deutsche Stimmen stehen oben, weitere Sprachen darunter
+- **Englische Begriffe richtig aussprechen** – Wörter wie „Machine Learning“ oder „Supply Chain Management“ werden erkannt und mit einer englischen Stimme gelesen. Eigene Begriffe kannst du ergänzen
 - **Tempo und Tonhöhe** einstellbar (0,5- bis 2-fach)
 - **Fortschrittsanzeige** – „Satz 12 von 40“
 - **Merkt sich alles** – Text, Stimme, Tempo und Tonhöhe bleiben nach dem Schließen erhalten
